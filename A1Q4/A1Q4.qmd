@@ -1,0 +1,301 @@
+---
+title: "A Descriptive Study of Pixar Film Ratings"
+author: "Yiheng Chi"
+date: "2026-04-08"
+format:
+  pdf:
+    toc: true
+    number-sections: true
+    colorlinks: true
+execute:
+  echo: true
+  warning: false
+  message: false
+---
+
+# Executive Summary
+
+This report analyzes Pixar films by combining film metadata with public-response indicators from the TidyTuesday release. The purpose is to summarize the cleaned dataset, describe the main variables, study association patterns across both numeric and categorical features, examine the time pattern in Rotten Tomatoes scores, and fit a simple regression model with diagnostic checks.
+
+The workflow proceeds in five steps. First, the two source tables are merged and cleaned to form an analytic dataset. Second, descriptive tables and exploratory visualizations are used to summarize variable structure and missingness. Third, numeric and categorical association structures are examined. Fourth, Rotten Tomatoes scores are modeled as a function of release year, film rating, and their interaction. Finally, diagnostic plots are used to assess whether the fitted linear model is a reasonable summary of the data.
+
+Overall, the results suggest that Pixar films in this sample are generally rated highly by critics. Critic-facing measures move together in a broadly coherent way, but the sample remains small, and the regression does not provide strong evidence for year effects, rating effects, or their interaction. The findings are therefore best interpreted as descriptive and exploratory.
+
+# Data and Preparation
+
+## Libraries and import
+
+```{r}
+pacman::p_load(
+  tidyverse, skimr, corrplot, rstatix, harrypotter,
+  gglm, lubridate, knitr
+)
+```
+
+The analysis uses standard tidyverse tools for data manipulation and visualization, together with additional packages for correlation displays, compact summaries, and regression diagnostics. The `harrypotter` package is used only for the thematic color scale in the temporal scatterplot.
+
+```{r}
+pixar_films <- readr::read_csv(
+  "https://raw.githubusercontent.com/rfordatascience/tidytuesday/main/data/2025/2025-03-11/pixar_films.csv",
+  show_col_types = FALSE
+)
+
+public_response <- readr::read_csv(
+  "https://raw.githubusercontent.com/rfordatascience/tidytuesday/main/data/2025/2025-03-11/public_response.csv",
+  show_col_types = FALSE
+)
+```
+
+Two datasets are imported. The first contains film-level attributes, and the second contains critic and audience response measures.
+
+## Merge and cleaning
+
+```{r}
+pixar <- pixar_films |>
+  dplyr::left_join(public_response, by = "film")
+
+setdiff(pixar$film, public_response$film)
+```
+
+The join is performed by film title. The `setdiff` output helps identify titles that remain unmatched relative to the public-response table.
+
+```{r}
+pixar <- pixar |>
+  dplyr::filter(!is.na(film)) |>
+  dplyr::filter(!is.na(rotten_tomatoes)) |>
+  dplyr::mutate(
+    cinema_score = factor(cinema_score),
+    film_rating = factor(film_rating),
+    release_date = lubridate::ymd(release_date),
+    year = lubridate::year(release_date)
+  ) |>
+  dplyr::relocate(year, .after = release_date)
+
+pixar
+```
+
+Rows with missing film title or missing Rotten Tomatoes score are removed. The categorical variables are converted to factors, and release year is extracted from the full release date. After this step, the analytic sample contains 23 films.
+
+# Descriptive Results
+
+## Basic structure
+
+```{r}
+basic_summary <- tibble(
+  metric = c("Number of rows", "Number of columns"),
+  value  = c(nrow(pixar), ncol(pixar))
+)
+
+knitr::kable(basic_summary, caption = "Basic structure of the analytic dataset")
+```
+
+Because the cleaned dataset is small, each observation contributes meaningfully to both descriptive summaries and model estimation. This also implies that unusual films may have noticeable influence.
+
+## Descriptive summary by film rating
+
+```{r}
+desc_by_rating <- pixar |>
+  dplyr::group_by(film_rating) |>
+  dplyr::summarise(
+    n = dplyr::n(),
+    rotten_tomatoes_mean = mean(rotten_tomatoes, na.rm = TRUE),
+    rotten_tomatoes_sd = sd(rotten_tomatoes, na.rm = TRUE),
+    rotten_tomatoes_median = median(rotten_tomatoes, na.rm = TRUE),
+    metacritic_mean = mean(metacritic, na.rm = TRUE),
+    metacritic_sd = sd(metacritic, na.rm = TRUE),
+    critics_choice_mean = mean(critics_choice, na.rm = TRUE),
+    critics_choice_sd = sd(critics_choice, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+knitr::kable(desc_by_rating, digits = 2, caption = "Descriptive summaries by film rating")
+```
+
+Both rating groups show high critic scores overall. The more visible difference lies in spread rather than in average level, which suggests caution against over-interpreting small mean differences.
+
+## Skim summary
+
+```{r}
+skimr::skim(pixar)
+```
+
+The skim summary gives a compact view of variable types, ranges, and missingness. It confirms that the main regression outcome and predictors are effectively complete after filtering.
+
+## Histograms of numeric variables
+
+```{r}
+pixar |>
+  dplyr::select(where(is.numeric)) |>
+  tidyr::pivot_longer(cols = everything(), names_to = "variable", values_to = "value") |>
+  ggplot(aes(x = value)) +
+  geom_histogram(bins = 12, fill = "steelblue", color = "white") +
+  facet_wrap(~ variable, scales = "free", ncol = 3) +
+  labs(
+    title = "Histograms of numeric variables",
+    x = NULL,
+    y = "Count"
+  )
+```
+
+The numeric panels indicate that critic-facing variables are concentrated toward relatively high values. This pattern is consistent with Pixar’s generally strong critical reception in this sample.
+
+# Association Structure
+
+## Numeric correlations
+
+```{r}
+num_cor <- pixar |>
+  dplyr::select(where(is.numeric)) |>
+  cor(use = "pairwise.complete.obs")
+
+corrplot::corrplot(
+  num_cor,
+  method = "square",
+  tl.col = "black"
+)
+```
+
+The correlation matrix is descriptive rather than inferential. Its main value is to show that Rotten Tomatoes, Metacritic, and Critics Choice tend to move together, which is expected because they capture overlapping aspects of public and critical evaluation.
+
+## Categorical association using Cramer's V
+
+```{r}
+cramers_v_matrix <- function(df) {
+  # Keep only factor variables
+  df <- df |>
+    dplyr::select(where(is.factor))
+
+  p <- ncol(df)
+
+  # Return NULL if fewer than two factor variables
+  if (p < 2) return(NULL)
+
+  out <- matrix(NA_real_, nrow = p, ncol = p)
+  rownames(out) <- names(df)
+  colnames(out) <- names(df)
+
+  # Compute Cramer's V for a pair of variables
+  cramers_v_manual <- function(x, y) {
+    # Remove rows with missing values in either variable
+    keep <- !is.na(x) & !is.na(y)
+    x <- x[keep]
+    y <- y[keep]
+
+    # Build contingency table
+    tab <- table(x, y)
+
+    # Not defined if fewer than 2 levels in either dimension
+    if (nrow(tab) < 2 || ncol(tab) < 2) return(NA_real_)
+
+    # Chi-square statistic
+    chi <- suppressWarnings(chisq.test(tab, correct = FALSE))
+
+    n <- sum(tab)
+    if (n == 0) return(NA_real_)
+
+    phi2 <- as.numeric(chi$statistic) / n
+    r <- nrow(tab)
+    k <- ncol(tab)
+
+    # Cramer's V
+    v <- sqrt(phi2 / min(r - 1, k - 1))
+    as.numeric(v)
+  }
+
+  for (i in seq_len(p)) {
+    for (j in seq_len(p)) {
+      if (i == j) {
+        out[i, j] <- 1
+      } else {
+        out[i, j] <- cramers_v_manual(df[[i]], df[[j]])
+      }
+    }
+  }
+
+  out
+}
+
+cat_mat <- pixar |>
+  dplyr::select(where(is.factor)) |>
+  cramers_v_matrix()
+
+cat_mat
+
+# Plot only if there is at least one non-NA off-diagonal value
+if (!is.null(cat_mat) && any(!is.na(cat_mat))) {
+  corrplot::corrplot(
+    cat_mat,
+    method = "square",
+    tl.col = "black",
+    col.lim = c(0, 1),
+    na.label = "x"
+  )
+} else {
+  cat("Categorical association matrix could not be estimated reliably for this sample.\n")
+}
+```
+
+Cramer's V is used to summarize the strength of association among categorical variables. Because the factor structure is small and sparse, this figure should be treated as an exploratory pattern display rather than as a formal claim about stable population-level dependence.
+
+## Missingness profile
+
+```{r}
+na_summary <- pixar |>
+  dplyr::summarise(dplyr::across(everything(), ~ mean(is.na(.)))) |>
+  tidyr::pivot_longer(cols = everything(), names_to = "variable", values_to = "prop_na") |>
+  dplyr::mutate(prop_na = 100 * prop_na)
+
+ggplot(na_summary, aes(x = reorder(variable, prop_na), y = prop_na)) +
+  geom_col(fill = "grey60") +
+  coord_flip() +
+  labs(
+    title = "Percentage of missing values by variable",
+    x = NULL,
+    y = "% missing"
+  )
+```
+
+Missingness is concentrated in a small subset of auxiliary variables. Since the main outcome and regression predictors are complete after filtering, the core model is not driven by extensive listwise deletion.
+
+# Temporal Pattern in Rotten Tomatoes Scores
+
+```{r}
+pixar |>
+  ggplot(aes(x = year, y = rotten_tomatoes, fill = film_rating)) +
+  geom_point(shape = 21, size = 3, color = "black") +
+  harrypotter::scale_fill_hp_d("Ravenclaw") +
+  labs(
+    title = "Rotten Tomatoes scores over time",
+    x = "Release year",
+    y = "Rotten Tomatoes"
+  )
+```
+
+This scatterplot shows substantial overlap between G and PG films across time and no strongly visible linear trend. Variation across films appears larger than any simple time effect, which is consistent with the weak signal later observed in the regression model.
+
+# Regression Analysis
+
+```{r}
+model <- lm(rotten_tomatoes ~ year * film_rating, data = pixar)
+summary(model)
+```
+
+The fitted linear model uses Rotten Tomatoes as the response and includes release year, film rating, and their interaction. The coefficient table suggests that none of the fitted terms is strongly supported at conventional significance levels. With only 23 films, the uncertainty around the estimates remains substantial.
+
+The regression is therefore best interpreted as a structured summary of direction and magnitude under a linear assumption. It is useful for organizing the evidence, but it should not be treated as a strong predictive or causal model.
+
+# Diagnostic Assessment
+
+```{r}
+gglm::gglm(model)
+```
+
+The diagnostic panels do not indicate a catastrophic model failure, but they do suggest that the fitted relationship may be sensitive to individual films. This is expected in a small sample, so the diagnostics support cautious interpretation rather than strong confirmatory claims.
+
+# Conclusion
+
+Three main conclusions emerge from this report.
+
+First, Pixar films in this dataset generally receive high critic scores, with only modest variation across film-rating categories. Second, critic-oriented measures are positively associated, which is consistent with their reflecting overlapping dimensions of reception. Third, the linear model using release year, film rating, and their interaction explains only a limited share of the variation in Rotten Tomatoes score and does not provide strong statistical evidence for the fitted effects.
+
+Overall, the analysis is best interpreted as exploratory. It provides a structured overview of the data, but the limited explanatory power of the model indicates that stronger conclusions would require either richer variables or a different modelling approach.

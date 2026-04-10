@@ -1,0 +1,5 @@
+section,text
+Data overview,"After cleaning, 100 valid subjects remained. Age = -99 was treated as missing; treatment labels were standardised; only the first 100 valid rows were retained."
+AF result,"Mean AF by treatment: A = 37.5, B = 76.9, C = 69.2. In the adjusted AF model, the overall treatment p-value is 2.71e-70."
+PR result,"For PR(yes), the treatment LRT p-value is 0.856. The age odds ratio is 1.3 with p-value 5.78e-07."
+Genetics note,"A total of 51 SNPs were screened exploratorily, with BH correction applied across tests. Panorama, top-10, and genotype-level plots were generated for follow-up discussion."

@@ -1,0 +1,297 @@
+---
+title: "A1Q3"
+author: "Yiheng Chi"
+date: "2026-03-18"
+output: pdf_document
+---
+
+## Set up
+
+```{r}
+pacman::p_load(readxl, dplyr, stringr, readr, tidyr, janitor, ggplot2, scales, broom, purrr)
+knitr::opts_chunk$set(message = FALSE, warning = FALSE)
+```
+
+1.  Clean
+
+```{r}
+# read data
+# the first row contains group labels such as "demographics", "genetics", and "measures",
+# so it should be skipped
+df_raw <- read_excel("../raw-data/FITFR-final-data-v3.xlsx", skip = 1) |>
+  clean_names()
+
+# check names
+print(names(df_raw))
+
+# basic cleaning
+df <- df_raw |>
+  mutate(
+    id = as.integer(id),
+    age = as.numeric(age),
+    sex = str_to_title(as.character(sex)),
+    treatment = str_to_upper(as.character(treatment)),
+    smoker = str_to_upper(as.character(smoker)),
+    af = as.numeric(af),
+    pr = case_when(
+      str_to_lower(as.character(pr)) == "yes" ~ 1,
+      str_to_lower(as.character(pr)) == "no" ~ 0,
+      TRUE ~ NA_real_
+    ),
+    sex = factor(sex),
+    treatment = factor(treatment),
+    smoker = factor(smoker)
+  )
+
+# identify SNP columns
+snp_cols <- names(df)[str_detect(names(df), "^rs")]
+
+# quick missing summary
+missing_summary <- tibble(
+  variable = names(df),
+  n_missing = sapply(df, function(x) sum(is.na(x))),
+  pct_missing = round(100 * n_missing / nrow(df), 2)
+)
+
+dir.create("../data", showWarnings = FALSE, recursive = TRUE)
+
+write_csv(df, "../data/karl_clean_data.csv")
+write_csv(missing_summary, "../data/missing_summary.csv")
+
+cat("Rows:", nrow(df), "\n")
+cat("Columns:", ncol(df), "\n")
+cat("Number of SNP variables:", length(snp_cols), "\n")
+```
+
+2.  Statistics Summary
+
+```{r}
+df <- read_csv("../data/karl_clean_data.csv", show_col_types = FALSE)
+
+dir.create("../tabs", showWarnings = FALSE, recursive = TRUE)
+
+# overall numeric summaries
+overall_numeric <- df |>
+  summarise(
+    n = n(),
+    age_mean = mean(age, na.rm = TRUE),
+    age_sd = sd(age, na.rm = TRUE),
+    age_median = median(age, na.rm = TRUE),
+    age_min = min(age, na.rm = TRUE),
+    age_max = max(age, na.rm = TRUE),
+    af_mean = mean(af, na.rm = TRUE),
+    af_sd = sd(af, na.rm = TRUE),
+    af_median = median(af, na.rm = TRUE),
+    af_min = min(af, na.rm = TRUE),
+    af_max = max(af, na.rm = TRUE),
+    pr_rate = mean(pr, na.rm = TRUE)
+  )
+
+# categorical summaries
+sex_summary <- df |>
+  count(sex) |>
+  mutate(prop = n / sum(n))
+
+treatment_summary <- df |>
+  count(treatment) |>
+  mutate(prop = n / sum(n))
+
+smoker_summary <- df |>
+  count(smoker) |>
+  mutate(prop = n / sum(n))
+
+pr_summary <- df |>
+  count(pr) |>
+  mutate(prop = n / sum(n))
+
+# grouped by treatment
+by_treatment <- df |>
+  group_by(treatment) |>
+  summarise(
+    n = n(),
+    age_mean = mean(age, na.rm = TRUE),
+    age_sd = sd(age, na.rm = TRUE),
+    af_mean = mean(af, na.rm = TRUE),
+    af_sd = sd(af, na.rm = TRUE),
+    pr_rate = mean(pr, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+# grouped by smoker
+by_smoker <- df |>
+  group_by(smoker) |>
+  summarise(
+    n = n(),
+    age_mean = mean(age, na.rm = TRUE),
+    af_mean = mean(af, na.rm = TRUE),
+    pr_rate = mean(pr, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+write_csv(overall_numeric, "../tabs/overall_numeric_summary.csv")
+write_csv(sex_summary, "../tabs/sex_summary.csv")
+write_csv(treatment_summary, "../tabs/treatment_summary.csv")
+write_csv(smoker_summary, "../tabs/smoker_summary.csv")
+write_csv(pr_summary, "../tabs/pr_summary.csv")
+write_csv(by_treatment, "../tabs/by_treatment_summary.csv")
+write_csv(by_smoker, "../tabs/by_smoker_summary.csv")
+
+overall_numeric
+by_treatment
+by_smoker
+```
+
+3.  Plots
+
+```{r}
+df <- read_csv("../data/karl_clean_data.csv", show_col_types = FALSE)
+
+dir.create("../figs", showWarnings = FALSE, recursive = TRUE)
+
+theme_set(theme_minimal(base_size = 13))
+
+# 1. AF by treatment
+p1 <- ggplot(df, aes(x = treatment, y = af)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.15, alpha = 0.65) +
+  labs(
+    title = "Activating Factor by Treatment Group",
+    x = "Treatment group",
+    y = "AF"
+  )
+
+ggsave("../figs/af_by_treatment.png", p1, width = 7, height = 5, dpi = 300)
+
+# 2. PR rate by treatment
+pr_treatment <- df |>
+  group_by(treatment) |>
+  summarise(pr_rate = mean(pr, na.rm = TRUE), .groups = "drop")
+
+p2 <- ggplot(pr_treatment, aes(x = treatment, y = pr_rate)) +
+  geom_col() +
+  scale_y_continuous(labels = percent_format(accuracy = 1)) +
+  labs(
+    title = "Positive Response Rate by Treatment Group",
+    x = "Treatment group",
+    y = "Positive response rate"
+  )
+
+ggsave("../figs/pr_by_treatment.png", p2, width = 7, height = 5, dpi = 300)
+
+# 3. AF vs age
+p3 <- ggplot(df, aes(x = age, y = af)) +
+  geom_point(alpha = 0.7) +
+  geom_smooth(method = "lm", se = TRUE) +
+  labs(
+    title = "Relationship Between Age and AF",
+    x = "Age",
+    y = "AF"
+  )
+
+ggsave("../figs/af_vs_age.png", p3, width = 7, height = 5, dpi = 300)
+
+# 4. PR rate by smoking status
+pr_smoker <- df |>
+  group_by(smoker) |>
+  summarise(pr_rate = mean(pr, na.rm = TRUE), .groups = "drop")
+
+p4 <- ggplot(pr_smoker, aes(x = smoker, y = pr_rate)) +
+  geom_col() +
+  scale_y_continuous(labels = percent_format(accuracy = 1)) +
+  labs(
+    title = "Positive Response Rate by Smoking Status",
+    x = "Smoking status",
+    y = "Positive response rate"
+  )
+
+ggsave("../figs/pr_by_smoker.png", p4, width = 7, height = 5, dpi = 300)
+
+# 5. AF by smoker
+p5 <- ggplot(df, aes(x = smoker, y = af)) +
+  geom_boxplot(outlier.shape = NA) +
+  geom_jitter(width = 0.15, alpha = 0.65) +
+  labs(
+    title = "Activating Factor by Smoking Status",
+    x = "Smoking status",
+    y = "AF"
+  )
+
+ggsave("../figs/af_by_smoker.png", p5, width = 7, height = 5, dpi = 300)
+
+p1
+p2
+p3
+p4
+p5
+```
+
+4.  Models
+
+```{r}
+df <- read_csv("../data/karl_clean_data.csv", show_col_types = FALSE)
+
+dir.create("../tabs", showWarnings = FALSE, recursive = TRUE)
+
+snp_cols <- names(df)[str_detect(names(df), "^rs")]
+
+# convert SNP genotype strings to factor for screening models
+df_snp <- df |>
+  mutate(across(all_of(snp_cols), as.factor))
+
+# base model for AF
+mod_af_base <- lm(af ~ treatment + age + sex + smoker, data = df_snp)
+af_base_results <- tidy(mod_af_base, conf.int = TRUE)
+write_csv(af_base_results, "../tabs/model_af_base.csv")
+
+# base model for PR
+mod_pr_base <- glm(
+  pr ~ treatment + age + sex + smoker,
+  data = df_snp,
+  family = binomial()
+)
+pr_base_results <- tidy(mod_pr_base, conf.int = TRUE, exponentiate = TRUE)
+write_csv(pr_base_results, "../tabs/model_pr_base_or.csv")
+
+# univariable SNP screening for AF
+af_snp_screen <- map_dfr(snp_cols, function(v) {
+  f <- as.formula(paste("af ~ treatment + age + sex + smoker +", v))
+  fit <- try(lm(f, data = df_snp), silent = TRUE)
+  if (inherits(fit, "try-error")) return(NULL)
+
+  tidy(fit) |>
+    filter(str_detect(term, paste0("^", v))) |>
+    mutate(snp = v)
+})
+
+write_csv(af_snp_screen, "../tabs/af_snp_screen.csv")
+
+# univariable SNP screening for PR
+pr_snp_screen <- map_dfr(snp_cols, function(v) {
+  f <- as.formula(paste("pr ~ treatment + age + sex + smoker +", v))
+  fit <- try(glm(f, data = df_snp, family = binomial()), silent = TRUE)
+  if (inherits(fit, "try-error")) return(NULL)
+
+  tidy(fit, conf.int = TRUE, exponentiate = TRUE) |>
+    filter(str_detect(term, paste0("^", v))) |>
+    mutate(snp = v)
+})
+
+write_csv(pr_snp_screen, "../tabs/pr_snp_screen.csv")
+
+# keep strongest SNPs by p-value
+top_af_snps <- af_snp_screen |>
+  arrange(p.value) |>
+  slice_head(n = 10)
+
+top_pr_snps <- pr_snp_screen |>
+  arrange(p.value) |>
+  slice_head(n = 10)
+
+write_csv(top_af_snps, "../tabs/top10_af_snps.csv")
+write_csv(top_pr_snps, "../tabs/top10_pr_snps.csv")
+
+af_base_results
+pr_base_results
+top_af_snps
+top_pr_snps
+```
