@@ -1,0 +1,36 @@
+# Topics-in-Data-Science-A-A1Q5
+
+This repository was prepared for **STAT 4001 – Topics in Data Science A**, specifically for **Assignment 1** in the statistical consulting component coordinated by **Jono Tuke**.
+
+The repository contains materials developed for the assignment tasks, with a particular focus on:
+
+- the **Karl consulting project** from **Forum 1**, including project setup, data cleaning, exploratory analysis, visualisation, and output files;
+- written and analytical work related to **Question (3)**, based on Karl’s requests about treatment effects on **AF** and **PR**;
+- the **Quarto report** required for **Question (4)**, including source code, compiled output, and supporting analysis.
+
+## Repository purpose
+
+This folder serves as the working project directory for Assignment 1. It brings together the code, data, figures, tables, reports, and other outputs used to complete the required consulting-style tasks.
+
+## Contents
+
+The repository may include files such as:
+
+- raw and cleaned data files;
+- R scripts and/or Quarto source files;
+- generated figures and tables;
+- written summaries and report outputs;
+- supporting project files used in the analysis workflow.
+
+## Scope of work
+
+The work in this repository covers:
+
+1. project construction and organisation for Karl’s analysis;
+2. statistical exploration and interpretation of the consulting questions;
+3. report preparation for the Quarto-based analysis task;
+4. storage of results and outputs relevant to the assignment submission.
+
+## Notes
+
+This repository was created as part of coursework for **Assignment 1** and is intended to document the analysis workflow and outputs associated with the task.
